@@ -986,10 +986,9 @@ export async function runInstalledNodeJourney(filename: string, journeyKind: 've
           assert(inspectionClient);
           const cut = accepted(await inspectionClient.send({ protocolVersion: 1, method: 'run.get', runId: active.runId }), 'run.get');
           const run = cut.snapshot.run; assert(run.activeWorkerLaunchId);
-          const status = accepted(await inspectionClient.send({ protocolVersion: 1, method: 'supervisor.status' }), 'supervisor.status');
           active.initialScriptLease = inspectInstalledWorkerLease(recipe.stateRoot, { uid: ledger.uid, runId: run.id,
             launchId: run.activeWorkerLaunchId, leaseEpoch: run.leaseEpoch, runRevision: run.revision,
-            supervisorInstanceId: status.supervisorInstanceId, deadlineAt: run.deadlineAt });
+            supervisorInstanceId: inspectionClient.supervisorInstanceId, deadlineAt: run.deadlineAt });
           active.initialScriptWorker = run.activeWorkerLaunchId;
           // Hold only this owned HTTPS response. The original worker and lease
           // run normally; no process, clock, authority or store is modified.
@@ -998,15 +997,15 @@ export async function runInstalledNodeJourney(filename: string, journeyKind: 've
           await delay(5000);
         }
         // Hold only this real response while observing the already-running
-        // original worker. No process pause, fake launch, SQL write or proof.
+        // original worker. Its owner must match the authenticated Hello on
+        // the same channel as the Run cut and the result/diff refusals.
         if (!edit && (!toolsCase || ordinal > 1)) {
           assert(inspectionClient);
           const cut = accepted(await inspectionClient.send({ protocolVersion: 1, method: 'run.get', runId: active.runId }), 'run.get');
           const run = cut.snapshot.run; assert(run.activeWorkerLaunchId);
-          const status = accepted(await inspectionClient.send({ protocolVersion: 1, method: 'supervisor.status' }), 'supervisor.status');
           const observed = inspectInstalledWorkerIdentity(recipe.stateRoot, { uid: ledger.uid, runId: run.id,
             launchId: run.activeWorkerLaunchId, leaseEpoch: run.leaseEpoch, runRevision: run.revision,
-            supervisorInstanceId: status.supervisorInstanceId, deadlineAt: run.deadlineAt });
+            supervisorInstanceId: inspectionClient.supervisorInstanceId, deadlineAt: run.deadlineAt });
           assert.equal('linux-proc-start-ticks:' + await fixtureProcess(observed.pid, ledger.uid), observed.processStartToken);
           active.identities.push(observed);
           for (const method of ['run.result', 'run.diff']) {
@@ -1943,10 +1942,6 @@ export async function runInstalledNodeJourney(filename: string, journeyKind: 've
       let readParent: InstalledWorkerIdentityInspection | undefined;
       let executingBash: InstalledBashProcesses | undefined, bashObservationBy: number | undefined, bashPhysicallyJoined = false;
       let scriptLeaseRenewed = false;
-      // Capture the original Supervisor before reading a Run cut. Awaiting a
-      // second authenticated request after that cut unnecessarily ages it.
-      const readParentSupervisor = sourceKind === 'ordinary_tools'
-        ? await send({ protocolVersion: 1, method: 'supervisor.status' }, 'supervisor.status') : undefined;
       let readParentAttempts = 0, readParentSuperseded = 0;
       let cut: Record<string, any>;
       const observationStarted = performance.now();
@@ -1981,11 +1976,11 @@ export async function runInstalledNodeJourney(filename: string, journeyKind: 've
           if (!stoppedTools && !readParent && run.activeWorkerLaunchId) {
             const completedReads = cut.journal.filter((entry: any) => entry.opKind === 'tool' && entry.phase === 'completed').length;
             if (completedReads >= 2 && completedReads < 14) {
-              assert(readParentSupervisor); readParentAttempts++;
+              assert(client); readParentAttempts++;
               try {
                 const observed = inspectInstalledWorkerIdentity(recipe.stateRoot, { uid: ledger.uid, runId: run.id,
                   launchId: run.activeWorkerLaunchId, leaseEpoch: run.leaseEpoch, runRevision: run.revision,
-                  supervisorInstanceId: readParentSupervisor.supervisorInstanceId, deadlineAt: run.deadlineAt });
+                  supervisorInstanceId: client.supervisorInstanceId, deadlineAt: run.deadlineAt });
                 assert.equal('linux-proc-start-ticks:' + await fixtureProcess(observed.pid, ledger.uid), observed.processStartToken);
                 readParent = observed;
               } catch (error) {
@@ -2002,15 +1997,16 @@ export async function runInstalledNodeJourney(filename: string, journeyKind: 've
             if (cut.journal.some((entry: any) => entry.opKind === 'tool' && entry.phase === 'dispatch_claimed')) {
               bashObservationBy ??= performance.now() + Math.min(15000, by - Date.now());
               assert(performance.now() < bashObservationBy, 'real Bash and its non-adapter child must be observed under the original bounded cut');
-              const status = await send({ protocolVersion: 1, method: 'supervisor.status' }, 'supervisor.status');
+              assert(client);
+              const supervisorInstanceId = client.supervisorInstanceId;
               executingBash = await observeInstalledBash({ stateRoot: recipe.stateRoot, uid: ledger.uid, cut,
-                guest: signed.guestToolchain.manifest, supervisorInstanceId: status.supervisorInstanceId,
+                guest: signed.guestToolchain.manifest, supervisorInstanceId,
                 deadline: bashObservationBy, readCas, processIdentity: fixtureProcess });
               if (executingBash) {
                 const currentServices = services; assert(currentServices);
                 if (sourceKind === 'ordinary_tools_restart') {
                   const expectedLease = { uid: ledger.uid, runId: run.id, launchId: run.activeWorkerLaunchId, leaseEpoch: run.leaseEpoch,
-                    runRevision: run.revision, supervisorInstanceId: status.supervisorInstanceId, deadlineAt: run.deadlineAt };
+                    runRevision: run.revision, supervisorInstanceId, deadlineAt: run.deadlineAt };
                   const original = activeCases.get(sourceKind)!;
                   const originalLease = original.initialScriptLease;
                   assert(originalLease); assert.equal(original.initialScriptWorker, executingBash.parent.launchId);
