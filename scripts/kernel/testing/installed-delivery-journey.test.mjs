@@ -400,7 +400,7 @@ function sourceObservationLoop() {
   return Function('assert', 'Date', 'performance', 'send', 'delay', 'sourceKind', 'by', 'report', 'bindings',
     `return (async () => {
       const admitted = {id: 'inert-run'}, responderFailure = undefined, toolsCase = bindings?.toolsCase ?? false;
-      const {stoppedTools = false, readParentSupervisor, inspectInstalledWorkerIdentity,
+      const {stoppedTools = false, client, inspectInstalledWorkerIdentity,
         InstalledWorkerIdentityObservationSupersededError, fixtureProcess, recipe, ledger} = bindings ?? {};
       let readParent, readParentAttempts = 0, readParentSuperseded = 0;
       const activeCases = new Map([[sourceKind, {posts: 1}]]);
@@ -450,7 +450,7 @@ test('ordinary completion yield remains clipped to the original deadline', async
 
 function identityObservationBindings(inspect) {
   class Superseded extends Error {}
-  return { toolsCase: true, readParentSupervisor: {supervisorInstanceId: 'original-owner'},
+  return { toolsCase: true, client: {supervisorInstanceId: 'original-owner'},
     InstalledWorkerIdentityObservationSupersededError: Superseded,
     inspectInstalledWorkerIdentity: (root, expected) => inspect(root, expected, Superseded),
     fixtureProcess: async () => '500', recipe: {stateRoot: 'inert-root'}, ledger: {uid: 123} };
