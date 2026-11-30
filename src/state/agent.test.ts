@@ -539,7 +539,7 @@ test('the current tool projection rejects skipped, reordered and foreign batch f
   } finally { fault.close(); await disposeFixture(fixture); }
 });
 
-test('model dispatch claims bind the current frontier before and inside the permanent claim transaction', async () => {
+test('model dispatch joins the original bounded CAS reads and binds the frontier inside the transaction', async t => {
   const fixture = await createAgentFixture('typed-claim-frontier');
   const fault = openSqliteDriver(path.join(fixture.stateRoot, KERNEL_DATABASE_FILENAME));
   try {
@@ -566,9 +566,29 @@ test('model dispatch claims bind the current frontier before and inside the perm
     await assert.rejects(fixture.store.claimInvocationDispatch(input), /ENOENT/);
     await fixture.store.artifacts.publishBytes(body.bytes, body.mediaType, body.schemaKind);
     assert.deepEqual(await fixture.store.readRecoveryClosure(fixture.runId), before);
+    const artifacts = fixture.store.artifacts;
+    const roots = [admitted.run.frontierRef!, admitted.entry.requestRef, admitted.run.specRef, before.latestCheckpoint.contextManifestRef];
+    const read = artifacts.readCanonical.bind(artifacts);
+    const started: string[] = [];
+    let resume!: () => void;
+    const blocked = new Promise<void>(resolve => { resume = resolve; });
+    const pauseReads = t.mock.method(artifacts, 'readCanonical', async (ref: string) => {
+      started.push(ref);
+      await blocked;
+      return read(ref);
+    });
     const claim = fixture.store.claimInvocationDispatch(input);
-    input.opId = 'mutated-after-call';
-    input.dispatchId = 'mutated-after-call';
+    try {
+      // The first independent reads all start before the claim waits on any
+      // of them. Dependent reads cannot start until the original group joins.
+      assert.deepEqual(started, roots);
+      input.opId = 'mutated-after-call';
+      input.dispatchId = 'mutated-after-call';
+    } finally {
+      pauseReads.mock.restore();
+      resume();
+      await Promise.allSettled([claim]);
+    }
     const claimed = await claim;
     assert.equal(claimed.opId, admitted.entry.opId);
     assert.equal(claimed.dispatchId, 'exact-dispatch');

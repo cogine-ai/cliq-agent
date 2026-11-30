@@ -382,12 +382,17 @@ export const readModelClaimCut = stateOperation('RECOVERY_REQUIRED', async (
 ) => {
   const run = readRun(driver, prepared.runId);
   if (run.nextStep !== 'agent' || !run.frontierRef) throw new KernelStorageError('STATE_TRANSITION_INVALID', 'model claim requires the current agent frontier');
-  const frontier = await readCanonicalArtifact<RunFrontier>(artifacts, run.frontierRef);
-  const request = await readCanonicalArtifact<ModelRequestV1>(artifacts, prepared.requestRef);
-  const spec = decodeRunSpec(await readCanonicalArtifact(artifacts, run.specRef));
-  const assembly = decodeRetainedRunAssembly(await readCanonicalArtifact(artifacts, spec.assemblyRef));
   const checkpoint = readCheckpoint(driver, run.latestCheckpointId);
-  const context = decodeContextManifest(await readCanonicalArtifact(artifacts, checkpoint.contextManifestRef));
+  // These references are already fixed by the original Run, Checkpoint and
+  // preparation. Each invocation still reads every object and joins the batch
+  // before interpreting the cut or reaching the current release gate.
+  const [frontier, request, specData, contextData] = await artifacts.mapReads(
+    [run.frontierRef, prepared.requestRef, run.specRef, checkpoint.contextManifestRef],
+    ref => readCanonicalArtifact(artifacts, ref)
+  ) as [RunFrontier, ModelRequestV1, unknown, unknown];
+  const spec = decodeRunSpec(specData);
+  const assembly = decodeRetainedRunAssembly(await readCanonicalArtifact(artifacts, spec.assemblyRef));
+  const context = decodeContextManifest(contextData);
   if (frontier.kind !== 'agent' || !['model_turn', 'context_compaction'].includes(frontier.phase) ||
       (frontier.phase === 'context_compaction') !== (frontier.compactionPlanRef !== undefined) ||
       prepared.opId !== modelOperationId(run.id, frontier) ||

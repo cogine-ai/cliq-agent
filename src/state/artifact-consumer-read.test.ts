@@ -27,6 +27,7 @@ test('submission, invocation, approval and continuation consumers dispatch retai
     ['final-candidate.ts', ['artifacts:selected.items']],
     ['verifier-execution.ts', ['reads:selected.items', 'reads:selected.items', 'reads:selected.items']],
     ['reducers/invocation.ts', [
+      'artifacts:[run.frontierRef, prepared.requestRef, run.specRef, checkpoint.contextManifestRef]',
       'artifacts:artifactRefs.filter((ref): ref is string => ref !== undefined)',
       'artifacts:artifactRefs.filter((ref): ref is string => ref !== undefined)'
     ]]
@@ -82,6 +83,8 @@ test('submission, invocation, approval and continuation consumers dispatch retai
         'policy selection and continuation groups read full canonical items through the original view');
     }
     if (file === 'reducers/invocation.ts') {
+      assert.match(calls[0]!.arguments[1]!.getText(parsed), /readCanonicalArtifact\(artifacts, ref\)/u,
+        'the model claim group performs the original complete canonical reads');
       const declaration = body.slice(body.indexOf('const invocationMetadata ='), body.indexOf('const initialRun ='));
       assert.match(declaration, /await joinResourceOperations\(\[/u, 'the fixed two-read metadata group must also join every issued operation');
       assert.match(declaration, /artifacts\.describe\(input\.requestRef/u);
