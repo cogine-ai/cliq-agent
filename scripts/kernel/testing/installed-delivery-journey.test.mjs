@@ -403,6 +403,7 @@ function sourceObservationLoop() {
       const {stoppedTools = false, client, inspectInstalledWorkerIdentity,
         InstalledWorkerIdentityObservationSupersededError, fixtureProcess, recipe, ledger} = bindings ?? {};
       let readParent, readParentAttempts = 0, readParentSuperseded = 0;
+      let finalModelResponse = bindings?.finalModelResponse;
       const activeCases = new Map([[sourceKind, {posts: 1}]]);
       const projectInstalledRunProgress = input => ({status: input.cut.snapshot.run.status});
       ${body}
@@ -421,6 +422,32 @@ test('ordinary completion observation yields in proportion to its actual read wi
     assert.deepEqual(pauses, [expected], kind);
     assert.deepEqual(report.sourceObservationWork, {diagnosticOnly: true, caseKind: kind, observations: 2,
       readMs: readMs * 2, yieldMs: expected, elapsedMs: readMs * 2 + expected, deadlineMs: 90000});
+    assert.equal(reads, 2);
+  }
+});
+
+test('a Delivery source yields repeated reads until the final model response or its original deadline', async () => {
+  const observe = sourceObservationLoop();
+  for (const modelResponds of [true, false]) {
+    let now = 0, reads = 0, timerCancelled = false, sendFinalResponse;
+    const finalModelResponse = new Promise(resolve => { sendFinalResponse = resolve; });
+    const report = {};
+    const done = observe(assert, {now: () => now}, {now: () => now}, async () => ({
+      snapshot: {run: {status: ++reads === 1 ? 'running' : 'succeeded'}}
+    }), (ms, _, {signal}) => {
+      assert.equal(ms, 90000); assert.equal(reads, 1);
+      if (!modelResponds) { now = ms; return Promise.resolve(); }
+      now = 2000; sendFinalResponse();
+      return new Promise(resolve => signal.addEventListener('abort', () => { timerCancelled = true; resolve(); }, {once: true}));
+    }, 'delivery_publish', 90000, report, {finalModelResponse});
+    if (modelResponds) {
+      await done;
+      assert.equal(timerCancelled, true);
+      assert.equal(report.sourceObservationWork.yieldMs, 2000);
+    } else {
+      await assert.rejects(done, /fixed 90-second qualification window/u);
+      assert.deepEqual(report.runProgressAtTerminalDeadline, {status: 'succeeded'});
+    }
     assert.equal(reads, 2);
   }
 });

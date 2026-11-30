@@ -623,7 +623,7 @@ export async function runInstalledNodeJourney(filename: string, journeyKind: 've
   };
   const sockets: Promise<void>[] = [];
   const activeCases = new Map<SourceCaseKind, { runId: string; posts: number; identities: InstalledWorkerIdentityInspection[];
-    initialScriptLease?: ReturnType<typeof inspectInstalledWorkerLease>; initialScriptWorker?: string }>();
+    initialScriptLease?: ReturnType<typeof inspectInstalledWorkerLease>; initialScriptWorker?: string; finalModelResponseSent?: () => void }>();
   const completed: Array<{ kind: CaseKind; cut: Record<string, any>; sessionCut: Record<string, any>; submit: Record<string, unknown>;
     admission: Response; resultQueries: Response[]; files: readonly { path: string; before: string; after: string }[];
     workspace: string; sourceIdentity: Map<string, Record<string, string>>; expectedGit?: true;
@@ -1028,6 +1028,7 @@ export async function runInstalledNodeJourney(filename: string, journeyKind: 've
             : { role: 'assistant', content: 'The owned candidate is ready for its frozen Node verifier.' } }],
           usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 } };
         const response = Buffer.from(JSON.stringify(payload)); scanBytes(response);
+        if (ordinal === 2 && active.finalModelResponseSent) outgoing.once('finish', active.finalModelResponseSent);
         outgoing.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': String(response.length), Connection: 'close' }); outgoing.end(response);
         report.transport = { postCount, acceptedTcp, acceptedTls, tls13: true, exactCredentialMatched: true };
       } catch (error) { noteResponderFailure(error); incoming.destroy(); outgoing.destroy(); }
@@ -1936,7 +1937,10 @@ export async function runInstalledNodeJourney(filename: string, journeyKind: 've
       const admission: Response = await client.send(submit, 30000);
       const admitted: Record<string, any> = accepted(admission, 'run.submit').snapshot.run;
       await removeMutableSkillSources?.();
-      activeCases.set(sourceKind, { runId: admitted.id, posts: 0, identities: [] });
+      let finalModelResponseSent: (() => void) | undefined;
+      let finalModelResponse = sourceKind.startsWith('delivery_')
+        ? new Promise<void>(resolve => { finalModelResponseSent = resolve; }) : undefined;
+      activeCases.set(sourceKind, { runId: admitted.id, posts: 0, identities: [], finalModelResponseSent });
       const by = Date.now() + 90000;
       const controls = { approvals: 0, denials: 0, inputReplies: 0, restarted: false, replayed: false, staleRefused: false };
       let readParent: InstalledWorkerIdentityInspection | undefined;
@@ -2106,7 +2110,17 @@ export async function runInstalledNodeJourney(filename: string, journeyKind: 've
         const pause = sourceKind === 'ordinary_tools_restart' || sourceKind === 'ordinary_tools_cancel'
           ? 50 : Math.min(5000, Math.max(250, 2 * readElapsed));
         const yielding = performance.now();
-        await delay(Math.min(pause, Math.max(0, by - Date.now())));
+        const remaining = Math.max(0, by - Date.now());
+        if (finalModelResponse) {
+          // Delivery source Runs have no interactive waits. The owned endpoint
+          // already checks the final turn before sending its real response.
+          // Yield to that producer instead of repeatedly rehashing the signed
+          // installation; the original terminal read and deadline still apply.
+          const timer = new AbortController();
+          try { await Promise.race([finalModelResponse, delay(remaining, undefined, { signal: timer.signal })]); }
+          finally { timer.abort(); }
+          finalModelResponse = undefined;
+        } else await delay(Math.min(pause, remaining));
         observationYieldMs += performance.now() - yielding; noteObservation();
       }
       const sessionCut = await send({ protocolVersion: 1, method: 'session.get', sessionId: session.id }, 'session.get');
