@@ -4,8 +4,13 @@ const SHELL_INTERPRETER_HEADS = new Set([
   'ash',
   'bash',
   'dash',
+  'elvish',
   'fish',
   'ksh',
+  'nu',
+  'nushell',
+  'osh',
+  'pwsh',
   'sh',
   'zsh'
 ]);
