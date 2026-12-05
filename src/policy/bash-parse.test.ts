@@ -158,6 +158,8 @@ test('extractShellInlineScript returns the -c script for shell interpreters', ()
   assert.equal(extractShellInlineScript("env - -S bash -c 'git status'"), 'git status');
   assert.equal(extractShellInlineScript("env -- -S bash -c 'git status'"), 'git status');
   assert.equal(extractShellInlineScript('npm test'), null);
+  assert.equal(extractShellInlineScript("nu -c 'git status'"), 'git status');
+  assert.equal(extractShellInlineScript("elvish -c 'git status'"), 'git status');
 });
 
 test('bashCommandHasUnsafeAllowSyntax inspects compound syntax inside env -S split payloads', () => {

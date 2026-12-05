@@ -425,6 +425,33 @@ test('decision table: builtin deny blocks nested rm inside bash -c even with bro
   }
 });
 
+test('decision table: builtin deny blocks nested rm in alternate shell -c even with broad bash allow', async () => {
+  const policy = createPolicyEngine({
+    mode: 'yolo',
+    table: composePermissionTable({ allow: [wsRule('bash', '*')] })
+  });
+
+  for (const bash of [
+    'nu -c "rm -rf /"',
+    'nushell -c "rm -rf /"',
+    'elvish -c "rm -rf /"',
+    'pwsh -c "rm -rf /"',
+    'osh -c "rm -rf /"',
+    "env -S 'nu -c rm -rf /'"
+  ]) {
+    const decision = await policy.decide(
+      buildToolApprovalSubject({
+        definition: { name: 'bash', access: 'exec' },
+        action: { bash }
+      })
+    );
+    assert.equal(decision.behavior, 'deny', bash);
+    if (decision.behavior === 'deny') {
+      assert.match(decision.reason, /builtin/);
+    }
+  }
+});
+
 test('decision table: bash allow rules do not auto-approve git shell aliases', async () => {
   const askPolicy = createPolicyEngine({
     mode: 'default',
