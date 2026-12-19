@@ -759,3 +759,35 @@ test('reopening a frozen ready generation preserves identity or rejects the unsu
   generation.close(); held.close();
   assert.throws(() => producer.readRetainedWorkspaceObservation(observation), /closed|held|changed/);
 });
+
+test('retained observation mints unreadable_partial when observed entries fail pure validation', async (t) => {
+  if (process.platform !== 'linux') {
+    t.skip('retained generation observation requires the Linux directory identity recipe');
+    return;
+  }
+  const root = await mkdtemp(path.join(process.cwd(), '.cliq-generation-retained-invalid-'));
+  await chmod(root, 0o700);
+  const native = await loadNativeStateOwner();
+  let held = native.acquireLock(root, true);
+  let generation: RunWorkspaceGeneration | undefined;
+  t.after(async () => { generation?.close(); held.close(); await rm(root, { recursive: true, force: true }); });
+  await mkdir(path.join(root, 'objects'), { mode: 0o700 });
+  const artifacts = new ArtifactCatalog(new ContentAddressedStore(path.join(root, 'objects')));
+  const entries: WorkspaceEntryManifest = { schemaVersion: 1, format: 'cliq-workspace-entries-v1',
+    entries: [{ path: 'empty', kind: 'directory', mode: 0o755 }], entryCount: 1, byteCount: 0, treeDigest: '' };
+  entries.treeDigest = canonicalSha256({ schemaVersion: 1, format: entries.format, entries: entries.entries });
+  const checkpoint = await symlinkCheckpoint(artifacts, entries);
+  generation = await materializeRunWorkspace({ filesystem: held, artifacts, checkpoint });
+  const authority = await generation.publishMaterializedAuthority();
+  const identity = await artifacts.readCanonical<WorkspaceGenerationIdentityV1>(authority.generationRef);
+  const privateRoot = path.join(root, 'runs', checkpoint.runId, 'generations', generation.generationId);
+  await mkdir(path.join(privateRoot, 'a'), { mode: 0o755 });
+  await symlink('..', path.join(privateRoot, 'a', 'link'));
+  await symlink('a/link/..', path.join(privateRoot, 'outerlink'));
+  assert.equal(await realpath(path.join(privateRoot, 'outerlink')), path.dirname(privateRoot));
+  const observation = await producer.observeRetainedRunWorkspace({ filesystem: held, artifacts, identity, sourceRowVersion: 1 });
+  const actual = producer.readRetainedWorkspaceObservation(observation);
+  assert.deepEqual(actual.observedState, { kind: 'unreadable_partial', failureCode: 'path_or_entry_invalid' });
+  assert.equal(Object.hasOwn(actual.observedState, 'treeDigest'), false);
+  assert.equal(actual.generationRef, authority.generationRef);
+});
